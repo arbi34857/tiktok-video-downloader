@@ -16,6 +16,9 @@ import {
   Trash2,
   FileVideo,
   AlertCircle,
+  Shield,
+  Search,
+  LogOut,
 } from 'lucide-react';
 
 export default function App() {
@@ -33,6 +36,19 @@ export default function App() {
   const [heroResult, setHeroResult] = useState(false);
   const [heroResultData, setHeroResultData] = useState<any>(null);
 
+  // States for Appointment Booking Form
+  const [bookName, setBookName] = useState('');
+  const [bookEmail, setBookEmail] = useState('');
+  const [bookPhone, setBookPhone] = useState('');
+  const [bookDate, setBookDate] = useState('');
+  const [bookTime, setBookTime] = useState('');
+  const [bookType, setBookType] = useState('API Integration');
+  const [bookMessage, setBookMessage] = useState('');
+  const [bookLoading, setBookLoading] = useState(false);
+  const [bookError, setBookError] = useState('');
+  const [bookSuccess, setBookSuccess] = useState(false);
+  const [bookSuccessMsg, setBookSuccessMsg] = useState('');
+
   // States for CTA Banner Input Form
   const [ctaInput, setCtaInput] = useState('');
   const [ctaLoading, setCtaLoading] = useState(false);
@@ -42,6 +58,186 @@ export default function App() {
 
   // FAQ Accordion State (only one open at a time)
   const [activeFaq, setActiveFaq] = useState<number | null>(null);
+
+  // --- ADMIN PANEL SECURE CORE STATES & ACTIONS ---
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
+  const [adminUsername, setAdminUsername] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [isSetupState, setIsSetupState] = useState(false); // True if no admin has registered yet (single claimable slot)
+  const [adminToken, setAdminToken] = useState<string | null>(() => localStorage.getItem('swifttok_admin_token'));
+  const [adminLoggedInUser, setAdminLoggedInUser] = useState<string | null>(() => localStorage.getItem('swifttok_admin_user'));
+  const [adminAuthError, setAdminAuthError] = useState('');
+  const [adminAuthSuccess, setAdminAuthSuccess] = useState('');
+  const [adminAuthLoading, setAdminAuthLoading] = useState(false);
+  
+  // Dashboard view states
+  const [appointmentsList, setAppointmentsList] = useState<any[]>([]);
+  const [appointmentsLoading, setAppointmentsLoading] = useState(false);
+  const [appointmentsError, setAppointmentsError] = useState('');
+  const [adminSearchQuery, setAdminSearchQuery] = useState('');
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+
+  // Check setup status when opening the admin panel or starting
+  const checkAdminSetupStatus = async () => {
+    try {
+      const response = await fetch('/api/admin/setup-status');
+      const data = await response.json();
+      if (response.ok) {
+        setIsSetupState(!data.hasAdmin); // True if we need to let them register
+      }
+    } catch (err) {
+      console.error("Failed to fetch admin setup status", err);
+    }
+  };
+
+  // Fetch appointments
+  const fetchAppointments = async (tokenOverride?: string) => {
+    const token = tokenOverride || adminToken;
+    if (!token) return;
+
+    setAppointmentsLoading(true);
+    setAppointmentsError('');
+    try {
+      const response = await fetch('/api/admin/appointments', {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      const data = await response.json();
+      if (response.ok && data.success) {
+        setAppointmentsList(data.appointments || []);
+      } else {
+        setAppointmentsError(data.error || "Failed to load booking history.");
+      }
+    } catch (err) {
+      setAppointmentsError("Network error occurred while fetching booking history.");
+    } finally {
+      setAppointmentsLoading(false);
+    }
+  };
+
+  // Handle first register (single slot claim)
+  const handleAdminRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminAuthError('');
+    setAdminAuthSuccess('');
+    
+    if (!adminUsername.trim() || !adminPassword) {
+      setAdminAuthError('Please fill out all fields.');
+      return;
+    }
+    
+    setAdminAuthLoading(true);
+    try {
+      const response = await fetch('/api/admin/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: adminUsername, password: adminPassword })
+      });
+      const data = await response.json();
+      if (response.ok && data.success) {
+        setAdminAuthSuccess(data.message || "Registration successful! You claimed the slot.");
+        setIsSetupState(false); // Move immediately to login state
+        setAdminPassword('');
+      } else {
+        setAdminAuthError(data.error || "The single admin registration slot is already taken.");
+      }
+    } catch (err) {
+      setAdminAuthError("Network error occurred during registration flow.");
+    } finally {
+      setAdminAuthLoading(false);
+    }
+  };
+
+  // Handle login
+  const handleAdminLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminAuthError('');
+    setAdminAuthSuccess('');
+
+    if (!adminUsername.trim() || !adminPassword) {
+      setAdminAuthError('Please enter both username and password.');
+      return;
+    }
+
+    setAdminAuthLoading(true);
+    try {
+      const response = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: adminUsername, password: adminPassword })
+      });
+      const data = await response.json();
+      if (response.ok && data.success) {
+        setAdminToken(data.token);
+        setAdminLoggedInUser(data.username);
+        localStorage.setItem('swifttok_admin_token', data.token);
+        localStorage.setItem('swifttok_admin_user', data.username);
+        setAdminPassword('');
+        setAdminUsername('');
+        fetchAppointments(data.token);
+      } else {
+        setAdminAuthError(data.error || "Incorrect credentials. Please try again.");
+      }
+    } catch (err) {
+      setAdminAuthError("Network communication error during login.");
+    } finally {
+      setAdminAuthLoading(false);
+    }
+  };
+
+  // Handle logout
+  const handleAdminLogout = () => {
+    setAdminToken(null);
+    setAdminLoggedInUser(null);
+    localStorage.removeItem('swifttok_admin_token');
+    localStorage.removeItem('swifttok_admin_user');
+    setAppointmentsList([]);
+  };
+
+  // Resolve booking (delete)
+  const handleResolveAppointment = async (appt: any) => {
+    if (!adminToken) return;
+    const targetId = appt.id;
+    setResolvingId(targetId || appt.email);
+
+    try {
+      const response = await fetch('/api/admin/appointments', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${adminToken}`
+        },
+        body: JSON.stringify({
+          id: appt.id,
+          email: appt.email,
+          appointment_date: appt.appointment_date
+        })
+      });
+      const data = await response.json();
+      if (response.ok && data.success) {
+        setAppointmentsList(prev => prev.filter(item => 
+          item.id !== targetId && item.email !== appt.email
+        ));
+      } else {
+        alert(data.error || "Failed to resolve booking record.");
+      }
+    } catch (err) {
+      alert("Failed to communicate with API resolver server.");
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  // Trigger check on state changes
+  useEffect(() => {
+    if (showAdminPanel) {
+      checkAdminSetupStatus();
+      if (adminToken) {
+        fetchAppointments();
+      }
+    }
+  }, [showAdminPanel]);
 
   // Dynamic Scroll Listener for Sticky Navbar
   useEffect(() => {
@@ -55,6 +251,58 @@ export default function App() {
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
+
+  // Handle booking submit
+  const handleBookingSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBookError('');
+    setBookSuccess(false);
+
+    if (!bookName.trim() || !bookEmail.trim() || !bookDate || !bookTime) {
+      setBookError("Please fill out all required fields (Name, Email, Date, and Time).");
+      return;
+    }
+
+    setBookLoading(true);
+
+    try {
+      const response = await fetch('/api/book', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: bookName,
+          email: bookEmail,
+          phone: bookPhone,
+          appointment_date: `${bookDate}T${bookTime}:00`,
+          consultation_type: bookType,
+          notes: bookMessage,
+        })
+      });
+
+      const data = await response.json();
+
+      if (response.ok && data.success) {
+        setBookSuccess(true);
+        setBookSuccessMsg(data.message || "Your appointment has been successfully scheduled!");
+        // Reset form
+        setBookName('');
+        setBookEmail('');
+        setBookPhone('');
+        setBookDate('');
+        setBookTime('');
+        setBookType('API Integration');
+        setBookMessage('');
+      } else {
+        setBookError(data.error || "Failed to book your appointment. Please make sure the 'appointments' table exists in Supabase.");
+      }
+    } catch (err: any) {
+      setBookError("An error occurred while transmitting your booking. Please try again.");
+    } finally {
+      setBookLoading(false);
+    }
+  };
 
   // Smooth scroll handler
   const handleScrollTo = (id: string) => {
@@ -1014,6 +1262,8 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        {/* Booking section removed */}
       </main>
 
       {/* SECTION 9: FOOTER */}
@@ -1079,6 +1329,15 @@ export default function App() {
                 <li>
                   <a href="#" className="hover:text-white transition-colors">DMCA Compliance Notice</a>
                 </li>
+                <li className="pt-2 border-t border-white/5">
+                  <button 
+                    onClick={() => setShowAdminPanel(true)} 
+                    className="hover:text-brand-primary text-brand-muted/70 flex items-center gap-1.5 transition-colors cursor-pointer text-xs font-bold uppercase tracking-wider text-left bg-transparent border-none p-0"
+                    title="Access secure admin control panel"
+                  >
+                    <Shield className="w-3.5 h-3.5 text-brand-primary" /> Admin Portal
+                  </button>
+                </li>
               </ul>
             </div>
 
@@ -1128,6 +1387,323 @@ export default function App() {
 
         </div>
       </footer>
+
+      {/* SECTION 10: ADMIN PANEL SECURE DIALOG OVERLAY */}
+      {showAdminPanel && (
+        <div id="admin-panel-overlay" className="fixed inset-0 z-50 bg-brand-dark/95 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white w-full max-w-5xl rounded-3xl shadow-2xl border border-brand-border h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
+            
+            {/* Header branding / metadata banner */}
+            <div className="bg-brand-dark text-white p-5 px-6 flex items-center justify-between border-b border-brand-border/10 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-brand-primary/20 text-brand-primary rounded-xl">
+                  <Shield className="w-5 h-5 text-brand-primary" />
+                </div>
+                <div className="text-left">
+                  <h3 className="font-extrabold text-base sm:text-lg tracking-tight text-white leading-none">Security Terminal Console</h3>
+                  <span className="text-[10px] text-brand-muted uppercase font-bold tracking-widest mt-1 block">Control Panel & Sync Inspector</span>
+                </div>
+              </div>
+              
+              <button 
+                onClick={() => {
+                  setShowAdminPanel(false);
+                  setAdminAuthError('');
+                  setAdminAuthSuccess('');
+                }}
+                className="w-9 h-9 bg-white/5 hover:bg-white/15 border border-white/10 rounded-full flex items-center justify-center transition-all cursor-pointer text-white/85 hover:text-white"
+                id="btn-close-admin-panel"
+                title="Exit terminal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Inner Dashboard Core Body Scrollable wrapper */}
+            <div className="flex-grow overflow-y-auto min-h-0 bg-brand-bglight/55">
+              
+              {/* Conditional state A: Authentication view */}
+              {!adminToken ? (
+                <div className="max-w-md mx-auto py-16 px-4 space-y-6 text-left">
+                  <div className="bg-white p-6 sm:p-8 rounded-3xl border border-brand-border shadow-xl space-y-5">
+                    
+                    <div>
+                      <div className="w-12 h-12 bg-brand-primary/10 text-brand-primary rounded-2xl flex items-center justify-center mb-4">
+                        <Lock className="w-6 h-6 text-brand-primary" />
+                      </div>
+                      <h4 className="text-xl font-bold text-brand-dark tracking-tight">
+                        {isSetupState ? "Create Your Admin Slot" : "Administrator Sign In"}
+                      </h4>
+                      <p className="text-xs text-brand-muted mt-1 font-medium leading-relaxed">
+                        {isSetupState 
+                          ? "Single slot deployment detected: set the server-side credentials. Once created, nobody else can register." 
+                          : "Enter authorized secure logins to inspect verified client appointment entries."}
+                      </p>
+                    </div>
+
+                    {adminAuthSuccess && (
+                      <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl p-3 text-xs font-semibold animate-in slide-in-from-top-1">
+                        {adminAuthSuccess}
+                      </div>
+                    )}
+
+                    {adminAuthError && (
+                      <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs font-semibold animate-in slide-in-from-top-1">
+                        {adminAuthError}
+                      </div>
+                    )}
+
+                    <form onSubmit={isSetupState ? handleAdminRegister : handleAdminLogin} className="space-y-4">
+                      <div className="space-y-1.5 font-sans">
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-brand-dark block">Admin Username</label>
+                        <input 
+                          type="text" 
+                          required
+                          value={adminUsername}
+                          onChange={(e) => setAdminUsername(e.target.value)}
+                          placeholder="e.g. admin"
+                          className="w-full bg-slate-50 border border-brand-border/75 text-sm p-3 rounded-xl focus:bg-white outline-none focus:border-brand-primary font-semibold text-brand-dark" 
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 font-sans">
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-brand-dark block">Secure Password</label>
+                        <input 
+                          type="password" 
+                          required
+                          value={adminPassword}
+                          onChange={(e) => setAdminPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full bg-slate-50 border border-brand-border/75 text-sm p-3 rounded-xl focus:bg-white outline-none focus:border-brand-primary font-semibold text-brand-dark" 
+                        />
+                      </div>
+
+                      <button 
+                        type="submit" 
+                        disabled={adminAuthLoading}
+                        className="w-full bg-brand-primary hover:bg-brand-darkblue text-white font-bold p-3.5 rounded-xl text-xs sm:text-sm tracking-wide transition-all shadow-md shadow-brand-primary/10 flex items-center justify-center gap-2 cursor-pointer disabled:bg-brand-primary/60 outline-none"
+                      >
+                        {adminAuthLoading ? (
+                          <div className="w-4.5 h-4.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        ) : (
+                          <>
+                            <Shield className="w-4 h-4" />
+                            <span>{isSetupState ? "Claim Master Account Slot" : "Proceed to Terminal"}</span>
+                          </>
+                        )}
+                      </button>
+                    </form>
+
+                  </div>
+                </div>
+              ) : (
+                // Conditional state B: Authenticated Admin Dashboard Panel
+                <div className="p-6 space-y-6">
+                  
+                  {/* Dashboard Hero greeting item */}
+                  <div className="bg-white border border-brand-border p-6 rounded-3xl shadow-sm md:flex justify-between items-center gap-6 text-left font-sans">
+                    <div>
+                      <h4 className="text-xl font-black text-brand-dark tracking-tight">Welcome back, {adminLoggedInUser}!</h4>
+                      <p className="text-xs text-brand-muted mt-0.5 font-medium">Viewing real-time client registrations queried securely from Supabase live index values.</p>
+                    </div>
+                    <div className="mt-4 md:mt-0 flex flex-wrap gap-2 shrink-0">
+                      <button 
+                        onClick={() => fetchAppointments()}
+                        disabled={appointmentsLoading}
+                        className="bg-brand-bglight hover:bg-brand-border text-brand-primary font-bold text-xs px-4 py-2.5 rounded-xl transition-all cursor-pointer border border-brand-border/40"
+                      >
+                        {appointmentsLoading ? "Syncing..." : "Sync Database"}
+                      </button>
+                      <button 
+                        onClick={handleAdminLogout}
+                        className="bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs px-4 py-2.5 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer border border-red-100"
+                        title="End admin session"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        Logout
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Filter and overview metrics */}
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-left font-sans">
+                    
+                    {/* Search query box */}
+                    <div className="md:col-span-2 bg-white p-4 py-3 rounded-2xl border border-brand-border/85 shadow-sm flex items-center gap-3">
+                      <Search className="w-4.5 h-4.5 text-brand-muted/70 shrink-0" />
+                      <input 
+                        type="text" 
+                        value={adminSearchQuery}
+                        onChange={(e) => setAdminSearchQuery(e.target.value)}
+                        placeholder="Search bookings by client, email, or topic..."
+                        className="w-full bg-transparent outline-none text-xs font-semibold text-brand-dark placeholder:text-brand-muted/50" 
+                      />
+                      {adminSearchQuery && (
+                        <button onClick={() => setAdminSearchQuery('')} className="text-brand-muted hover:text-brand-dark text-xs font-bold leading-none p-1 bg-brand-bglight rounded-full">×</button>
+                      )}
+                    </div>
+
+                    {/* Total metrics cards */}
+                    <div className="bg-white p-4 py-3 rounded-2xl border border-brand-border/85 shadow-sm flex items-center justify-between">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-brand-muted">Active Bookings</div>
+                        <div className="text-lg font-black text-brand-dark mt-0.5">{appointmentsList.length} total</div>
+                      </div>
+                      <div className="w-8 h-8 rounded-xl bg-brand-primary/10 text-brand-primary flex items-center justify-center text-xs font-black">
+                        #
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-4 py-3 rounded-2xl border border-brand-border/85 shadow-sm flex items-center justify-between">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-brand-muted">Sync Quality</div>
+                        <div className="text-xs font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full mt-0.5 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live Remote + Local
+                        </div>
+                      </div>
+                      <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center text-xs font-black">
+                        OK
+                      </div>
+                    </div>
+
+                  </div>
+
+                  {/* Appointments detailed record-wise listings */}
+                  <div className="space-y-3 font-sans">
+                    <div className="text-left font-bold uppercase tracking-widest text-[10px] text-brand-muted">Registered Schedule Logs</div>
+
+                    {appointmentsLoading && appointmentsList.length === 0 ? (
+                      <div className="text-center py-20 bg-white border border-brand-border rounded-3xl space-y-3">
+                        <div className="w-10 h-10 border-4 border-brand-primary/30 border-t-brand-primary rounded-full animate-spin mx-auto" />
+                        <p className="text-xs font-semibold text-brand-muted mx-auto">Syncing data from remote database indices...</p>
+                      </div>
+                    ) : appointmentsError && appointmentsList.length === 0 ? (
+                      <div className="text-center py-16 bg-white border border-brand-border rounded-3xl p-6">
+                        <p className="text-sm font-bold text-red-800 bg-red-100 rounded-xl p-3 inline-block">Failed to sync: {appointmentsError}</p>
+                        <p className="text-xs text-brand-muted mt-2">Database state offline or appointments table is missing on target Supabase environment.</p>
+                      </div>
+                    ) : (
+                      (() => {
+                        const filtered = appointmentsList.filter(item => {
+                          const query = adminSearchQuery.toLowerCase();
+                          return (
+                            (item.name || '').toLowerCase().includes(query) ||
+                            (item.email || '').toLowerCase().includes(query) ||
+                            (item.phone || '').toLowerCase().includes(query) ||
+                            (item.consultation_type || '').toLowerCase().includes(query) ||
+                            (item.notes || '').toLowerCase().includes(query)
+                          );
+                        });
+
+                        if (filtered.length === 0) {
+                          return (
+                            <div className="text-center py-20 bg-white border border-brand-border rounded-3xl text-sm font-semibold text-brand-muted">
+                              No scheduling entries found matching "{adminSearchQuery}".
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            {filtered.map((appt, idx) => {
+                              const isResolving = resolvingId === appt.id || resolvingId === appt.email;
+                              const isOfflineItem = String(appt.id || '').startsWith('offline_');
+                              
+                              return (
+                                <div 
+                                  key={appt.id || `appt-${idx}`} 
+                                  className={`bg-white border rounded-2xl p-5 shadow-sm text-left relative flex flex-col justify-between hover:shadow transition-shadow group ${isOfflineItem ? 'border-amber-100 bg-slate-50/50' : 'border-brand-border'}`}
+                                >
+                                  {isOfflineItem && (
+                                    <div className="absolute top-2 right-2 bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-extrabold px-1.5 py-0.5 rounded">
+                                      Local Sync Offline
+                                    </div>
+                                  )}
+                                  
+                                  <div className="space-y-3">
+                                    <div className="flex justify-between items-start">
+                                      <div>
+                                        <span className="bg-brand-primary/10 text-brand-primary text-[10px] font-extrabold px-2 py-0.5 rounded uppercase">
+                                          {appt.consultation_type || "Developer Consulting"}
+                                        </span>
+                                        <h5 className="font-extrabold text-base text-brand-dark mt-1">{appt.name}</h5>
+                                      </div>
+                                      
+                                      <button 
+                                        onClick={() => handleResolveAppointment(appt)}
+                                        disabled={isResolving}
+                                        className="text-brand-muted hover:text-red-600 p-2 bg-slate-100 hover:bg-red-50 rounded-xl transition-all cursor-pointer opacity-80 group-hover:opacity-100 outline-none border-none"
+                                        title="Resolve and delete appointment"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2 text-xs font-medium text-brand-muted">
+                                      <div>
+                                        <span className="text-[10px] text-brand-muted/70 block uppercase font-bold">Email Address</span>
+                                        <a href={`mailto:${appt.email}`} className="text-brand-primary font-semibold hover:underline block truncate">
+                                          {appt.email}
+                                        </a>
+                                      </div>
+                                      <div>
+                                        <span className="text-[10px] text-brand-muted/70 block uppercase font-bold">Phone Connection</span>
+                                        <span className="text-brand-dark block truncate font-semibold">{appt.phone || "Not provided"}</span>
+                                      </div>
+                                    </div>
+
+                                    {/* Appointment schedule timing */}
+                                    <div className="bg-brand-bglight/55 border border-brand-border/75 p-3 rounded-xl flex justify-between items-center text-xs">
+                                      <div>
+                                        <span className="text-[9px] text-brand-muted block uppercase font-bold">Appointment date</span>
+                                        <span className="text-brand-dark font-extrabold font-mono">
+                                          {appt.appointment_date ? new Date(appt.appointment_date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : 'Unknown'}
+                                        </span>
+                                      </div>
+                                      <div className="text-right">
+                                        <span className="text-[9px] text-brand-muted block uppercase font-bold">Target time</span>
+                                        <span className="text-brand-dark font-extrabold font-mono font-sans">
+                                          {appt.appointment_date ? new Date(appt.appointment_date).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : 'Unknown'}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    {appt.notes && (
+                                      <div className="bg-slate-50/70 border border-brand-border/50 p-3 rounded-xl">
+                                        <span className="text-[9px] text-brand-muted block uppercase font-bold">Client Notes</span>
+                                        <p className="text-xs text-brand-dark mt-0.5 leading-relaxed font-semibold italic">"{appt.notes}"</p>
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="pt-3 mt-3 border-t border-brand-border/80 flex justify-between items-center text-[10px] text-brand-muted font-mono font-semibold">
+                                    <span>Insertion ID: {String(appt.id || idx).substring(0, 10)}...</span>
+                                    <span>Sync Status: Handled</span>
+                                  </div>
+
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()
+                    )}
+                  </div>
+
+                </div>
+              )}
+
+            </div>
+
+            {/* Footer branding of dialog container */}
+            <div className="bg-white p-4 py-3 border-t border-brand-border shrink-0 text-center text-[10px] font-bold text-brand-muted tracking-wide flex justify-between items-center flex-col sm:flex-row gap-2 font-mono">
+              <span>Security Terminal System v1.1.2 — Backend Synced</span>
+              <span>Logged At: {new Date().toLocaleDateString()}</span>
+            </div>
+
+          </div>
+        </div>
+      )}
 
     </div>
   );

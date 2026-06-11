@@ -1,0 +1,6 @@
+{
+  "name": "SwiftTok",
+  "description": "Download TikTok videos without watermarks in pristine HD quality, fast and free.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
